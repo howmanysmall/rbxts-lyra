@@ -1,5 +1,4 @@
 import type { BaseStoreConfig } from "./sharedstore";
-import type { DeepReadonly, DeepWritable, TransformResult } from "./utility-types";
 
 /**
  * Configuration for creating a new Store. See {@linkcode BaseStoreConfig} for
@@ -44,13 +43,13 @@ export interface PlayerStore<Schema extends object> {
 	 * @throws Key not loaded -- The player's data hasn't been loaded.
 	 * @throws Store is closed -- The store has been closed.
 	 */
-	get(player: Player): Promise<DeepReadonly<Schema>>;
+	get(player: Player): Promise<Schema>;
 	/**
 	 * Syntatic sugar for `get(player).expect()`.
 	 *
 	 * @returns -- The player's data.
 	 */
-	getAsync(player: Player): DeepReadonly<Schema>;
+	getAsync(player: Player): Schema;
 
 	/**
 	 * Loads data for the given player. Must be called before using other
@@ -91,9 +90,9 @@ export interface PlayerStore<Schema extends object> {
 	 * @returns -- Resolves with the data object, or `nil` if the key doesn't
 	 *   exist. Rejects on DataStore errors.
 	 */
-	peek(userId: number): Promise<DeepReadonly<Schema> | undefined>;
+	peek(userId: number): Promise<Schema | undefined>;
 	/** Syntatic sugar for `peek(userId).expect()`. */
-	peekAsync(userId: number): DeepReadonly<Schema> | undefined;
+	peekAsync(userId: number): Schema | undefined;
 
 	/**
 	 * Forces an immediate save of the given player's data.
@@ -140,12 +139,12 @@ export interface PlayerStore<Schema extends object> {
 	 */
 	tx(
 		players: ReadonlyArray<Player>,
-		transformFunction: (state: ReadonlyMap<Player, DeepWritable<Schema>>) => boolean,
+		transformFunction: (state: ReadonlyMap<Player, Schema>) => boolean,
 	): Promise<boolean>;
 	/** Syntatic sugar for `tx(players, transformFunction).expect()`. */
 	txAsync(
 		players: ReadonlyArray<Player>,
-		transformFunction: (state: ReadonlyMap<Player, DeepWritable<Schema>>) => boolean,
+		transformFunction: (state: ReadonlyMap<Player, Schema>) => boolean,
 	): boolean;
 
 	/**
@@ -189,15 +188,15 @@ export interface PlayerStore<Schema extends object> {
 	txImmutable(
 		players: ReadonlyArray<Player>,
 		transformFunction: (
-			state: ReadonlyMap<Player, DeepReadonly<Schema>>,
-		) => false | ReadonlyMap<Player, DeepReadonly<Schema>>,
+			state: ReadonlyMap<Player, Schema>,
+		) => false | ReadonlyMap<Player, Schema>,
 	): Promise<boolean>;
 	/** Syntactic sugar for `txImmutable(players, transformFunction).expect()`. */
 	txImmutableAsync(
 		players: ReadonlyArray<Player>,
 		transformFunction: (
-			state: ReadonlyMap<Player, DeepReadonly<Schema>>,
-		) => false | ReadonlyMap<Player, DeepReadonly<Schema>>,
+			state: ReadonlyMap<Player, Schema>,
+		) => false | ReadonlyMap<Player, Schema>,
 	): boolean;
 
 	/**
@@ -245,9 +244,9 @@ export interface PlayerStore<Schema extends object> {
 	 * @throws Schema validation failed -- The transformed data failed schema
 	 *   validation.
 	 */
-	update(player: Player, transformFunction: (data: DeepWritable<Schema>) => boolean): Promise<boolean>;
+	update(player: Player, transformFunction: (data: Schema) => boolean): Promise<boolean>;
 	/** Syntatic sugar for `update(player, transformFunction).expect()`. */
-	updateAsync(player: Player, transformFunction: (data: DeepWritable<Schema>) => boolean): boolean;
+	updateAsync(player: Player, transformFunction: (data: Schema) => boolean): boolean;
 
 	/**
 	 * Updates data for the given player using a transform function that does
@@ -271,11 +270,11 @@ export interface PlayerStore<Schema extends object> {
 	 */
 	updateImmutable(
 		player: Player,
-		transformFunction: (data: DeepReadonly<Schema>) => TransformResult<Schema>,
+		transformFunction: (data: Schema) => false | Schema,
 	): Promise<boolean>;
 	/** Syntatic sugar for `updateImmutable(player, transformFunction).expect()`. */
 	updateImmutableAsync(
 		player: Player,
-		transformFunction: (data: DeepReadonly<Schema>) => TransformResult<Schema>,
+		transformFunction: (data: Schema) => false | Schema,
 	): boolean;
 }

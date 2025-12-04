@@ -1,9 +1,7 @@
 import type { BaseStoreConfig } from "./sharedstore";
-import type { DeepReadonly, DeepWritable, TransformResult } from "./utility-types";
 
-type WritableStateMap<Schema> = ReadonlyMap<string, DeepWritable<Schema>>;
-type ReadonlyStateMap<Schema> = ReadonlyMap<string, DeepReadonly<Schema>>;
-type MigrationChain<ValidatedData> = ReadonlyArray<MigrationStep<ValidatedData, ValidatedData>>;
+type StateMap<Schema> = Map<string, Schema>;
+type MigrationChain<ValidatedData> = Array<MigrationStep<ValidatedData, ValidatedData>>;
 
 export interface ListVersionParameters {
 	readonly key: string;
@@ -15,7 +13,7 @@ export interface ListVersionParameters {
 
 export interface MigrationStep<Argument, ReturnValue> {
 	/** Applies the migration step to the provided data. */
-	readonly apply: (data: DeepWritable<Argument>) => ReturnValue;
+	readonly apply: (data: Argument) => ReturnValue;
 	/** Identifies the migration step. */
 	readonly name: string;
 }
@@ -96,14 +94,14 @@ export interface Store<Schema extends object> {
 	 * @throws Key not loaded -- The key hasn't been loaded with store:load().
 	 * @throws Store is closed -- The store has been closed.
 	 */
-	get(key: string): Promise<DeepReadonly<Schema>>;
+	get(key: string): Promise<Schema>;
 	/**
 	 * Syntactic sugar for `get(key):expect()`.
 	 *
 	 * @param key - The key to fetch.
 	 * @returns Schema The player's data.
 	 */
-	getAsync(key: string): DeepReadonly<Schema>;
+	getAsync(key: string): Schema;
 	/**
 	 * Returns DataStoreVersionPages for the given key.
 	 *
@@ -161,7 +159,7 @@ export interface Store<Schema extends object> {
 	 * @returns Promise<Schema | undefined> Resolves with the data object, or
 	 *   `undefined` if the key doesn't exist.
 	 */
-	peek(key: string): Promise<DeepReadonly<Schema> | undefined>;
+	peek(key: string): Promise<Schema | undefined>;
 	/**
 	 * Syntactic sugar for `peek(key):expect()`.
 	 *
@@ -169,7 +167,7 @@ export interface Store<Schema extends object> {
 	 * @returns Schema | undefined The current data, or `undefined` if the key
 	 *   doesn't exist.
 	 */
-	peekAsync(key: string): DeepReadonly<Schema> | undefined;
+	peekAsync(key: string): Schema | undefined;
 	/**
 	 * Checks if a lock is currently active for the given key.
 	 *
@@ -191,7 +189,7 @@ export interface Store<Schema extends object> {
 	 * @param version - The version ID to retrieve.
 	 * @returns Promise<LuaTuple<[Schema, DataStoreKeyInfo]>>.
 	 */
-	readVersion(key: string, version: string): Promise<LuaTuple<[DeepReadonly<Schema>, DataStoreKeyInfo]>>;
+	readVersion(key: string, version: string): Promise<LuaTuple<[Schema, DataStoreKeyInfo]>>;
 	/**
 	 * Syntactic sugar for `readVersion(key, version):expect()`.
 	 *
@@ -249,7 +247,7 @@ export interface Store<Schema extends object> {
 	 * @throws Keys changed in transaction -- The transform function modified
 	 *   the keys table.
 	 */
-	tx(keys: ReadonlyArray<string>, transformFunction: (state: WritableStateMap<Schema>) => boolean): Promise<boolean>;
+	tx(keys: ReadonlyArray<string>, transformFunction: (state: StateMap<Schema>) => boolean): Promise<boolean>;
 	/**
 	 * Syntactic sugar for `tx(keys, transformFunction):expect()`.
 	 *
@@ -258,7 +256,7 @@ export interface Store<Schema extends object> {
 	 *   commit.
 	 * @returns Boolean Indicates if the transaction was committed.
 	 */
-	txAsync(keys: ReadonlyArray<string>, transformFunction: (state: WritableStateMap<Schema>) => boolean): boolean;
+	txAsync(keys: ReadonlyArray<string>, transformFunction: (state: StateMap<Schema>) => boolean): boolean;
 	/**
 	 * Performs an atomic transaction across multiple keys with immutable,
 	 * copy-on-write semantics. The provided state is frozen, so the transform
@@ -283,7 +281,7 @@ export interface Store<Schema extends object> {
 	 */
 	txImmutable(
 		keys: ReadonlyArray<string>,
-		transformFunction: (state: ReadonlyStateMap<Schema>) => false | ReadonlyStateMap<Schema>,
+		transformFunction: (state: StateMap<Schema>) => false | StateMap<Schema>,
 	): Promise<boolean>;
 	/**
 	 * Syntactic sugar for `txImmutable(keys, transformFunction):expect()`.
@@ -295,7 +293,7 @@ export interface Store<Schema extends object> {
 	 */
 	txImmutableAsync(
 		keys: ReadonlyArray<string>,
-		transformFunction: (state: ReadonlyStateMap<Schema>) => false | ReadonlyStateMap<Schema>,
+		transformFunction: (state: StateMap<Schema>) => false | StateMap<Schema>,
 	): boolean;
 	/**
 	 * Unloads data for the given key from memory and ends the session.
@@ -347,7 +345,7 @@ export interface Store<Schema extends object> {
 	 * @throws Schema validation failed -- The transformed data failed schema
 	 *   validation.
 	 */
-	update(key: string, transformFunction: (data: DeepWritable<Schema>) => boolean): Promise<boolean>;
+	update(key: string, transformFunction: (data: Schema) => boolean): Promise<boolean>;
 	/**
 	 * Syntactic sugar for `update(key, transformFunction):expect()`.
 	 *
@@ -356,7 +354,7 @@ export interface Store<Schema extends object> {
 	 *   returning true to commit.
 	 * @returns Boolean Indicates whether the update was committed.
 	 */
-	updateAsync(key: string, transformFunction: (data: DeepWritable<Schema>) => boolean): boolean;
+	updateAsync(key: string, transformFunction: (data: Schema) => boolean): boolean;
 	/**
 	 * Applies changes to the data for a given key through an immutable
 	 * transform. The `transformFunction` receives frozen data and must return a
@@ -376,7 +374,7 @@ export interface Store<Schema extends object> {
 	 */
 	updateImmutable(
 		key: string,
-		transformFunction: (data: DeepReadonly<Schema>) => TransformResult<Schema>,
+		transformFunction: (data: Schema) => false | Schema,
 	): Promise<boolean>;
 	/**
 	 * Syntactic sugar for `updateImmutable(key, transformFunction):expect()`.
@@ -388,6 +386,6 @@ export interface Store<Schema extends object> {
 	 */
 	updateImmutableAsync(
 		key: string,
-		transformFunction: (data: DeepReadonly<Schema>) => TransformResult<Schema>,
+		transformFunction: (data: Schema) => false | Schema,
 	): boolean;
 }
