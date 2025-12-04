@@ -1,371 +1,393 @@
-import { BaseStoreConfig } from "./sharedstore";
+import type { BaseStoreConfig } from "./sharedstore";
+import type { DeepReadonly, DeepWritable, TransformResult } from "./utility-types";
 
-type MigrationChain<ValidatedData> = MigrationStep<any, any>[];
+type WritableStateMap<Schema> = ReadonlyMap<string, DeepWritable<Schema>>;
+type ReadonlyStateMap<Schema> = ReadonlyMap<string, DeepReadonly<Schema>>;
+type MigrationChain<ValidatedData> = ReadonlyArray<MigrationStep<ValidatedData, ValidatedData>>;
 
-type ListVersionParams = {
-    key: string;
-    sortDirection?: Enum.SortDirection;
-    minDate?: number;
-    maxDate?: number;
-    pageSize?: number;
-};
+export interface ListVersionParameters {
+	readonly key: string;
+	readonly maxDate?: number;
+	readonly minDate?: number;
+	readonly pageSize?: number;
+	readonly sortDirection?: Enum.SortDirection;
+}
 
 export interface MigrationStep<Argument, ReturnValue> {
-    // The name of the migration step
-    name: string;
-    // The function to apply the migration step
-    apply: (data: Argument) => ReturnValue;
+	/** Applies the migration step to the provided data. */
+	readonly apply: (data: DeepWritable<Argument>) => ReturnValue;
+	/** Identifies the migration step. */
+	readonly name: string;
 }
 
 /**
-	Configuration for creating a new Store.
-
-	@interface StoreConfig
-	.name string -- Name of the store
-	.template T -- Template/default value for new data
-	.schema (value: any) -> (boolean, string?) -- Validates data format
-	.migrationSteps? { MigrationStep } -- Steps to migrate old data formats
-	.importLegacyData? (key: string) -> any? -- Function to import legacy data
-	.dataStoreService? DataStoreService -- Custom DataStore implementation
-	.useMock? boolean -- Use mock DataStore (Studio only)
-	.changedCallbacks? { (key: string, newData: T, oldData: T?) -> () } -- Run when data changes
-	.logCallback? (logMessage: LogMessage) -> () -- Custom logging function
-	.onLockLost? (key: string) -> () -- Called if DataStore lock is lost
-
-	Example usage:
-	```lua
-	local config: StoreConfig<PlayerData> = {
-		name = "PlayerData",
-		template = {
-			coins = 0,
-			items = {},
-		},
-		schema = function(value)
-			return typeof(value.coins) == "number", "coins must be a number"
-		end,
-	}
-	```
+ * Configuration for creating a new Store instance.
+ *
+ * @inheritdoc
  */
 export interface StoreConfig<Schema> extends BaseStoreConfig<Schema> {
-    // Optional function to call if the DataStore lock is lost
-    onLockLost?: (key: string) => void;
-    // Use a mock DataStore (Studio only)
-    useMock?: boolean;
+	/**
+	 * Called when the DataStore lock for a key is lost.
+	 *
+	 * @param key - The key that lost its lock.
+	 */
+	readonly onLockLost?: (key: string) => void;
+	/** Use a mock DataStore (Studio only). */
+	readonly useMock?: boolean;
 }
 
 export namespace Store {
-    /**
-    Creates a new Store with the given configuration.
-
-	```lua
-	local store = Store.createStore({
-		name = "PlayerData",
-		template = { coins = 0 },
-		schema = function(data)
-			return typeof(data.coins) == "number", "coins must be a number"
-		end,
-		
-		-- Optional: Runs whenever data changes
-		changedCallbacks = {
-			function(key, newData, oldData)
-				print(key, "changed from", oldData.coins, "to", newData.coins)
-			end,
-		},
-
-		-- Optional: Called if lock is lost during session
-		onLockLost = function(key)
-			warn("Lost lock for", key)
-		end,
-	})
-	```
-
-	!If schema validation fails at any point, operations will be rejected with the error message.
-
-	@param config - Configuration for the store
-	@returns {Store<Schema>}
-     */
-    export function createStore<Schema extends object>(
-        config: StoreConfig<Schema>
-    ): Store<Schema>;
+	/**
+	 * Creates a new Store with the given configuration.
+	 *
+	 * ```lua
+	 * local store = Store.createStore({
+	 * 	name = "PlayerData",
+	 * 	template = { coins = 0 },
+	 * 	schema = function(data)
+	 * 		return typeof(data.coins) == "number", "coins must be a number"
+	 * 	end,
+	 *
+	 * 	-- Optional: Runs whenever data changes
+	 * 	changedCallbacks = {
+	 * 		function(key, newData, oldData)
+	 * 			print(key, "changed from", oldData.coins, "to", newData.coins)
+	 * 		end,
+	 * 	},
+	 *
+	 * 	-- Optional: Called if lock is lost during session
+	 * 	onLockLost = function(key)
+	 * 		warn("Lost lock for", key)
+	 * 	end,
+	 * })
+	 * ```
+	 *
+	 * @remarks
+	 * Schema validation failures reject every operation with the validation
+	 * error.
+	 * @param config - Configuration for the store.
+	 * @returns Store<Schema>.
+	 */
+	export function createStore<Schema extends object>(config: StoreConfig<Schema>): Store<Schema>;
 }
 
 export interface Store<Schema extends object> {
-    /**
-        Gets the current data for the given key.
-
-        ```lua
-        store:get("player_1"):andThen(function(data)
-            print("Current coins:", data.coins)
-        end):catch(function(err)
-            warn("Failed to get data:", err)
-        end)
-        ```
-
-        @error "Key not loaded" -- The key hasn't been loaded with store:load()
-        @error "Store is closed" -- The store has been closed
-        @return Promise<T> -- Resolves with the current data
-    */
-    get(key: string): Promise<Schema>;
-    /**
-     * Syntatic sugar for `get(key):expect().`
-     * @returns {Schema} -- The player's data
-     */
-    getAsync(key: string): Schema;
-    /**
-        Loads data for the given key into memory and establishes a session.
-        Must be called before using any other methods with this key.
-
-        ```lua
-        store:load("player_1"):andThen(function()
-            print("Data loaded!")
-        end):catch(function(err)
-            warn("Failed to load:", err)
-        end)
-        ```
-
-        @error "Load already in progress" -- Another load is already in progress for this key
-        @error "Store is closed" -- The store has been closed
-        @return Promise -- Resolves when data is loaded
-    */
-    load(key: string, userIds?: number[]): Promise<void>;
-    /**
-     * Syntatic sugar for `load(key):expect().`
-     */
-    loadAsync(key: string, userIds?: number[]): void;
-    /**
-        Unloads data for the given key from memory and ends the session.
-
-        ```lua
-        store:unload("player_1"):andThen(function()
-            print("Data unloaded!")
-        end)
-        ```
-
-        @error "Store is closed" -- The store has been closed
-        @return Promise -- Resolves when data is unloaded
-    */
-    unload(key: string): Promise<boolean>;
-    /**
-     * Syntatic sugar for `unload(key):expect().`
-     */
-    unloadAsync(key: string): boolean;
-    /**
-        Updates data for the given key using a transform function.
-        The transform function receives the current data and can modify it.
-        Must return true to commit changes, or false to abort.
-
-        ```lua
-        store:update("player_1", function(data)
-            if data.coins < 100 then
-                data.coins += 50
-                return true -- Commit changes
-            end
-            return false -- Don't commit changes
-        end):andThen(function()
-            print("Update successful!")
-        end):catch(function(err)
-            warn("Update failed:", err)
-        end)
-        ```
-
-        @error "Key not loaded" -- The key hasn't been loaded with store:load()
-        @error "Store is closed" -- The store has been closed
-        @error "Schema validation failed" -- The transformed data failed schema validation
-        @return Promise<boolean> -- Resolves when the update is complete, with a boolean indicating success
-    */
-    update(
-        key: string,
-        transformFunction: (data: Schema) => boolean
-    ): Promise<boolean>;
-    /**
-     * Syntatic sugar for `update(key, transformFunction):expect().`
-     */
-    updateAsync(
-        key: string,
-        transformFunction: (data: Schema) => boolean
-    ): boolean;
-    /**
-     *  Applies changes to the data for a given key using a transform function,
-        with immutable copy-on-write semantics.
-
-        The `transformFunction` receives the current data but frozen (immutable),
-        and cannot modify it directly. Instead, it should return new data that
-        reflects the desired changes. Otherwise it should return `false` to abort
-        the update without saving.
-
-        Changes are applied optimistically to the in-memory state first and then queued
-        for saving to the DataStore.
-
-        @param key string -- The key whose data to update.
-        @param transformFunction (data: T) -> T | false -- A function that receives the current data and returns a new copy of the data with changes to commit changes, or `false` to abort.
-        @return Promise<boolean> -- Resolves with `true` if the transform function committed and the update was successfully queued, or `false` if the transform function returned `false`. Rejects on errors like key not loaded, store closed, or schema validation failure after transformation.
-        @error "Key not loaded" -- If `load()` has not been successfully called for this key.
-        @error "Store is closed" -- If the store instance has been closed.
-        @error "Schema validation failed" -- If the data returned by `transformFunction` does not pass the store's schema check.
-     */
-    updateImmutable(
-        key: string,
-        transformFunction: (data: Schema) => Schema | false
-    ): Promise<boolean>;
-    /**
-     * Syntatic sugar for `updateImmutable(key, transformFunction):expect().`
-     */
-    updateImmutableAsync(
-        key: string,
-        transformFunction: (data: Schema) => Schema | false
-    ): boolean;
-    /**
-        Performs a transaction across multiple keys atomically.
-        All keys must be loaded first. Either all changes are applied, or none are.
-
-        ```lua
-        store:tx({"player_1", "player_2"}, function(state)
-            -- Transfer coins between players
-            if state.player_1.coins >= 100 then
-                state.player_1.coins -= 100
-                state.player_2.coins += 100
-                return true -- Commit transaction
-            end
-            return false -- Abort transaction
-        end):andThen(function()
-            print("Transaction successful!")
-        end):catch(function(err)
-            warn("Transaction failed:", err)
-        end)
-        ```
-
-        @error "Key not loaded" -- One or more keys haven't been loaded
-        @error "Store is closed" -- The store has been closed
-        @error "Schema validation failed" -- The transformed data failed schema validation
-        @error "Keys changed in transaction" -- The transform function modified the keys table
-        @return Promise -- Resolves when the transaction is complete
-    */
-    tx(
-        keys: string[],
-        transformFunction: (state: Map<string, Schema>) => boolean
-    ): Promise<boolean>;
-    /**
-     * Syntatic sugar for `tx(keys, transformFunction):expect().`
-     */
-    txAsync(
-        keys: string[],
-        transformFunction: (state: Map<string, Schema>) => boolean
-    ): boolean;
-    /**
-     *  Performs an atomic transaction across multiple keys with immutable, copy-on-write semantics.
-
-        The data passed to the function is frozen and cannot be modified directly.
-        Instead, the function should return a new table with the desired changes.
-
-        Requires the keys to be loaded first via `load()`. The `transformFunction`
-        is called with the current state of all involved keys and must return the
-        new state to commit or `false` to abort.
-
-        Propagates errors from the transaction process, including DataStore errors,
-        schema validation failures, and key loading issues.
-
-        @param keys {string} -- An array of keys involved in the transaction.
-        @param transformFunction (state: { [string]: T }) -> { [string]: T } | false -- The transformation function.
-        @return Promise<boolean> -- Resolves with `true` if the transaction was successful, or `false` if it was aborted. Rejects on error.
-        @error "Key not loaded" -- If any key in the `keys` array has not been loaded.
-        @error "Key is already locked by another transaction" -- If any key is already involved in an ongoing `tx`.
-        @error "Key is closed" -- If any involved session has been closed (e.g., due to lock loss).
-        @error "Store is closed" -- If the store instance has been closed.
-        @error "Schema validation failed" -- If the data for any key after transformation fails the schema check.
-        @error "Keys changed in transaction" -- If the `transformFunction` attempts to add or remove keys from the state table it receives.
-     */
-    txImmutable(
-        keys: string[],
-        transformFunction: (
-            state: Map<string, Schema>
-        ) => Map<string, Schema> | false
-    ): Promise<boolean>;
-    /**
-     * Syntactic sugar for `txImmutable(keys, transformFunction):expect().`
-     */
-    txImmutableAsync(
-        keys: string[],
-        transformFunction: (
-            state: Map<string, Schema>
-        ) => Map<string, Schema> | false
-    ): boolean;
-    /**
-        Forces an immediate save of the given key's data.
-        
-        !Data is automatically saved periodically, so manual saves are usually only useful in scenarios where you need to guarantee data has saved, such as ProcessReceipt.
-
-        @error "Key not loaded" -- The key hasn't been loaded with store:load()
-        @error "Store is closed" -- The store has been closed
-        @return Promise -- Resolves when the save is complete
-    */
-    save(key: string): Promise<void>;
-    /**
-     * Syntatic sugar for `save(key):expect().`
-     */
-    saveAsync(key: string): void;
-    /**
-        Closes the store and unloads all active sessions.
-        The store cannot be used after closing.
-    
-        @returns {Promise<void>} -- Resolves when the store is closed
-    */
-    close(): Promise<void>;
-    /**
-     * Syntatic sugar for `close():expect().`
-     */
-    closeAsync(): void;
-    /**
-        Returns the current data for the given key without loading it into the store.
-
-        ```lua
-        store:peek("456123"):andThen(function(data)
-            print("Current coins:", data.coins)
-        end):catch(function(err)
-            warn("Failed to peek data:", err)
-        end)
-        ```
-
-        @return Promise<T> -- Resolves with the data object, or `nil` if the key doesn't exist. Rejects on DataStore errors.
-    */
-    peek(key: string): Promise<Schema | undefined>;
-    /**
-     * Syntatic sugar for `peek(key):expect().`
-     */
-    peekAsync(key: string): Schema | undefined;
-    /**
-        Checks if a lock is currently active for the given key.
-
-	    @return Promise<boolean>
-     */
-    probeLockActive(key: string): Promise<boolean>;
-    /**
-     * Syntatic sugar for `probeLockActive(key):expect().`
-     */
-    probeLockActiveAsync(key: string): boolean;
-    /**
-    Returns DataStoreVersionPages for the given key.
-
-	@return Promise<DataStoreVersionPages>
-     */
-    listVersions(params: ListVersionParams): Promise<DataStoreVersionPages>;
-    /**
-     * Syntatic sugar for `listVersions(params):expect().`
-     */
-    listVersionsAsync(params: ListVersionParams): DataStoreVersionPages;
-    /**
-    Reads a specific version of data for the given key.
-
-	@return Promise<T, DataStoreKeyInfo>
-     */
-    readVersion(
-        key: string,
-        version: string
-    ): Promise<LuaTuple<[Schema, DataStoreKeyInfo]>>;
-    /**
-     * Syntatic sugar for `readVersion(key, version):expect().`
-     */
-    readVersionAsync(
-        key: string,
-        version: string
-    ): LuaTuple<[Schema, DataStoreKeyInfo]>;
+	/**
+	 * Closes the store and unloads all active sessions.
+	 *
+	 * @returns Promise<void> Resolves when the store is closed.
+	 */
+	close(): Promise<void>;
+	/** Syntactic sugar for `close():expect()`. */
+	closeAsync(): void;
+	/**
+	 * Gets the current data for the given key.
+	 *
+	 * ```lua
+	 * store:get("player_1"):andThen(function(data)
+	 * 	print("Current coins:", data.coins)
+	 * end):catch(function(err)
+	 * 	warn("Failed to get data:", err)
+	 * end)
+	 * ```
+	 *
+	 * @param key - The key to fetch.
+	 * @returns Promise<Schema> Resolves with the current data.
+	 * @throws Key not loaded -- The key hasn't been loaded with store:load().
+	 * @throws Store is closed -- The store has been closed.
+	 */
+	get(key: string): Promise<DeepReadonly<Schema>>;
+	/**
+	 * Syntactic sugar for `get(key):expect()`.
+	 *
+	 * @param key - The key to fetch.
+	 * @returns Schema The player's data.
+	 */
+	getAsync(key: string): DeepReadonly<Schema>;
+	/**
+	 * Returns DataStoreVersionPages for the given key.
+	 *
+	 * @param parameters - Parameters that control pagination and filtering.
+	 * @returns Promise<DataStoreVersionPages>.
+	 */
+	listVersions(parameters: ListVersionParameters): Promise<DataStoreVersionPages>;
+	/**
+	 * Syntactic sugar for `listVersions(params):expect()`.
+	 *
+	 * @param parameters - Parameters that control pagination and filtering.
+	 * @returns DataStoreVersionPages.
+	 */
+	listVersionsAsync(parameters: ListVersionParameters): DataStoreVersionPages;
+	/**
+	 * Loads data for the given key into memory and establishes a session. Must
+	 * be called before using any other methods with this key.
+	 *
+	 * ```lua
+	 * store:load("player_1"):andThen(function()
+	 * 	print("Data loaded!")
+	 * end):catch(function(err)
+	 * 	warn("Failed to load:", err)
+	 * end)
+	 * ```
+	 *
+	 * @param key - The key to load.
+	 * @param userIds - Optional Roblox user IDs that should also load.
+	 * @returns Promise<void> Resolves when data is loaded.
+	 * @throws Load already in progress -- Another load is already in progress
+	 *   for this key.
+	 * @throws Store is closed -- The store has been closed.
+	 */
+	load(key: string, userIds?: ReadonlyArray<number>): Promise<void>;
+	/**
+	 * Syntactic sugar for `load(key):expect()`.
+	 *
+	 * @param key - The key to load.
+	 * @param userIds - Optional Roblox user IDs to load alongside the key.
+	 */
+	loadAsync(key: string, userIds?: ReadonlyArray<number>): void;
+	/**
+	 * Returns the current data for the given key without loading it into the
+	 * store.
+	 *
+	 * ```lua
+	 * store:peek("456123"):andThen(function(data)
+	 * 	print("Current coins:", data.coins)
+	 * end):catch(function(err)
+	 * 	warn("Failed to peek data:", err)
+	 * end)
+	 * ```
+	 *
+	 * @param key - The key whose data to peek.
+	 * @returns Promise<Schema | undefined> Resolves with the data object, or
+	 *   `undefined` if the key doesn't exist.
+	 */
+	peek(key: string): Promise<DeepReadonly<Schema> | undefined>;
+	/**
+	 * Syntactic sugar for `peek(key):expect()`.
+	 *
+	 * @param key - The key whose data to peek.
+	 * @returns Schema | undefined The current data, or `undefined` if the key
+	 *   doesn't exist.
+	 */
+	peekAsync(key: string): DeepReadonly<Schema> | undefined;
+	/**
+	 * Checks if a lock is currently active for the given key.
+	 *
+	 * @param key - The key to inspect.
+	 * @returns Promise<boolean>.
+	 */
+	probeLockActive(key: string): Promise<boolean>;
+	/**
+	 * Syntactic sugar for `probeLockActive(key):expect()`.
+	 *
+	 * @param key - The key to inspect.
+	 * @returns Boolean Whether a lock is active.
+	 */
+	probeLockActiveAsync(key: string): boolean;
+	/**
+	 * Reads a specific version of data for the given key.
+	 *
+	 * @param key - The key whose version to read.
+	 * @param version - The version ID to retrieve.
+	 * @returns Promise<LuaTuple<[Schema, DataStoreKeyInfo]>>.
+	 */
+	readVersion(key: string, version: string): Promise<LuaTuple<[DeepReadonly<Schema>, DataStoreKeyInfo]>>;
+	/**
+	 * Syntactic sugar for `readVersion(key, version):expect()`.
+	 *
+	 * @param key - The key whose version to read.
+	 * @param version - The version ID to retrieve.
+	 * @returns LuaTuple<[Schema, DataStoreKeyInfo]>.
+	 */
+	readVersionAsync(key: string, version: string): LuaTuple<[Schema, DataStoreKeyInfo]>;
+	/**
+	 * Forces an immediate save of the given key's data.
+	 *
+	 * @remarks
+	 * Data is automatically saved periodically, so manual saves are useful only
+	 * when you need to guarantee persistence (e.g., ProcessReceipt).
+	 * @param key - The key whose data to save.
+	 * @returns Promise<void> Resolves when the save is complete.
+	 * @throws Key not loaded -- The key hasn't been loaded with store:load().
+	 * @throws Store is closed -- The store has been closed.
+	 */
+	save(key: string): Promise<void>;
+	/**
+	 * Syntactic sugar for `save(key):expect()`.
+	 *
+	 * @param key - The key whose data to save.
+	 */
+	saveAsync(key: string): void;
+	/**
+	 * Performs a transaction across multiple keys atomically. All keys must be
+	 * loaded first; either every change commits or the transaction aborts.
+	 *
+	 * ```lua
+	 * store:tx({"player_1", "player_2"}, function(state)
+	 * 	-- Transfer coins between players
+	 * 	if state.player_1.coins >= 100 then
+	 * 		state.player_1.coins -= 100
+	 * 		state.player_2.coins += 100
+	 * 		return true -- Commit transaction
+	 * 	end
+	 * 	return false -- Abort transaction
+	 * end):andThen(function()
+	 * 	print("Transaction successful!")
+	 * end):catch(function(err)
+	 * 	warn("Transaction failed:", err)
+	 * end)
+	 * ```
+	 *
+	 * @param keys - The keys involved in the transaction.
+	 * @param transformFunction - Handles the shared state and returns true to
+	 *   commit.
+	 * @returns Promise<boolean> Resolves when the transaction is complete.
+	 * @throws Key not loaded -- One or more keys haven't been loaded.
+	 * @throws Store is closed -- The store has been closed.
+	 * @throws Schema validation failed -- The transformed data failed schema
+	 *   validation.
+	 * @throws Keys changed in transaction -- The transform function modified
+	 *   the keys table.
+	 */
+	tx(keys: ReadonlyArray<string>, transformFunction: (state: WritableStateMap<Schema>) => boolean): Promise<boolean>;
+	/**
+	 * Syntactic sugar for `tx(keys, transformFunction):expect()`.
+	 *
+	 * @param keys - The keys involved in the transaction.
+	 * @param transformFunction - Handles the shared state and returns true to
+	 *   commit.
+	 * @returns Boolean Indicates if the transaction was committed.
+	 */
+	txAsync(keys: ReadonlyArray<string>, transformFunction: (state: WritableStateMap<Schema>) => boolean): boolean;
+	/**
+	 * Performs an atomic transaction across multiple keys with immutable,
+	 * copy-on-write semantics. The provided state is frozen, so the transform
+	 * must return a new table or `false` to abort.
+	 *
+	 * @param keys - The keys involved in the transaction.
+	 * @param transformFunction - Returns the new state to commit or `false` to
+	 *   cancel.
+	 * @returns Promise<boolean> Resolves with `true` if the transaction
+	 *   succeeded, or `false` if it was aborted.
+	 * @throws Key not loaded -- If any key in the `keys` array has not been
+	 *   loaded.
+	 * @throws Key is already locked by another transaction -- If any key is
+	 *   already in another transaction.
+	 * @throws Key is closed -- If any involved session has been closed (e.g.,
+	 *   due to lock loss).
+	 * @throws Store is closed -- If the store instance has been closed.
+	 * @throws Schema validation failed -- If the transformed data fails the
+	 *   schema check.
+	 * @throws Keys changed in transaction -- If the transform function adds or
+	 *   removes keys.
+	 */
+	txImmutable(
+		keys: ReadonlyArray<string>,
+		transformFunction: (state: ReadonlyStateMap<Schema>) => false | ReadonlyStateMap<Schema>,
+	): Promise<boolean>;
+	/**
+	 * Syntactic sugar for `txImmutable(keys, transformFunction):expect()`.
+	 *
+	 * @param keys - The keys involved in the transaction.
+	 * @param transformFunction - Returns the new state to commit or `false` to
+	 *   cancel.
+	 * @returns Boolean Indicates whether the immutable transaction committed.
+	 */
+	txImmutableAsync(
+		keys: ReadonlyArray<string>,
+		transformFunction: (state: ReadonlyStateMap<Schema>) => false | ReadonlyStateMap<Schema>,
+	): boolean;
+	/**
+	 * Unloads data for the given key from memory and ends the session.
+	 *
+	 * ```lua
+	 * store:unload("player_1"):andThen(function()
+	 * 	print("Data unloaded!")
+	 * end)
+	 * ```
+	 *
+	 * @param key - The key to unload.
+	 * @returns Promise<boolean> Resolves when data is unloaded.
+	 * @throws Store is closed -- The store has been closed.
+	 */
+	unload(key: string): Promise<boolean>;
+	/**
+	 * Syntactic sugar for `unload(key):expect()`.
+	 *
+	 * @param key - The key to unload.
+	 * @returns Boolean Whether the unload succeeded.
+	 */
+	unloadAsync(key: string): boolean;
+	/**
+	 * Updates data for the given key using a transform function that mutates
+	 * the current data. The transform must return true to commit changes or
+	 * false to abort.
+	 *
+	 * ```lua
+	 * store:update("player_1", function(data)
+	 * 	if data.coins < 100 then
+	 * 		data.coins += 50
+	 * 		return true -- Commit changes
+	 * 	end
+	 * 	return false -- Don't commit changes
+	 * end):andThen(function()
+	 * 	print("Update successful!")
+	 * end):catch(function(err)
+	 * 	warn("Update failed:", err)
+	 * end)
+	 * ```
+	 *
+	 * @param key - The key whose data to update.
+	 * @param transformFunction - Mutates and validates the current data,
+	 *   returning true to commit.
+	 * @returns Promise<boolean> Resolves with true if the update was queued
+	 *   successfully.
+	 * @throws Key not loaded -- The key hasn't been loaded with store:load().
+	 * @throws Store is closed -- The store has been closed.
+	 * @throws Schema validation failed -- The transformed data failed schema
+	 *   validation.
+	 */
+	update(key: string, transformFunction: (data: DeepWritable<Schema>) => boolean): Promise<boolean>;
+	/**
+	 * Syntactic sugar for `update(key, transformFunction):expect()`.
+	 *
+	 * @param key - The key whose data to update.
+	 * @param transformFunction - Mutates and validates the current data,
+	 *   returning true to commit.
+	 * @returns Boolean Indicates whether the update was committed.
+	 */
+	updateAsync(key: string, transformFunction: (data: DeepWritable<Schema>) => boolean): boolean;
+	/**
+	 * Applies changes to the data for a given key through an immutable
+	 * transform. The `transformFunction` receives frozen data and must return a
+	 * new copy or `false` to abort. Changes are queued for saving after
+	 * optimistically updating the in-memory state.
+	 *
+	 * @param key - The key whose data to update.
+	 * @param transformFunction - Returns a new schema to commit or `false` to
+	 *   cancel.
+	 * @returns Promise<boolean> Resolves with `true` if the update committed,
+	 *   or `false` if the transform returned `false`.
+	 * @throws Key not loaded -- If `load()` has not been successfully called
+	 *   for this key.
+	 * @throws Store is closed -- If the store instance has been closed.
+	 * @throws Schema validation failed -- If the data returned by
+	 *   `transformFunction` fails validation.
+	 */
+	updateImmutable(
+		key: string,
+		transformFunction: (data: DeepReadonly<Schema>) => TransformResult<Schema>,
+	): Promise<boolean>;
+	/**
+	 * Syntactic sugar for `updateImmutable(key, transformFunction):expect()`.
+	 *
+	 * @param key - The key whose data to update.
+	 * @param transformFunction - Returns a new schema to commit or `false` to
+	 *   cancel.
+	 * @returns Boolean Whether the immutable update committed.
+	 */
+	updateImmutableAsync(
+		key: string,
+		transformFunction: (data: DeepReadonly<Schema>) => TransformResult<Schema>,
+	): boolean;
 }
